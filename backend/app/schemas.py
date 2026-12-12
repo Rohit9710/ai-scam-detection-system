@@ -14,7 +14,7 @@ class PredictRequest(BaseModel):
     channel: str = Field(
         default="email",
         description="Source channel of the message",
-        pattern="^(email|sms|upi)$",
+        pattern="^(email|sms|upi|image)$",
     )
 
 

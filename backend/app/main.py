@@ -18,6 +18,9 @@ from typing import List
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from .urlcheck import analyze_url
 
 from . import model
 from .schemas import (HealthResponse, HistoryItem, PredictRequest,
@@ -41,6 +44,17 @@ app.add_middleware(
 # --- In-memory scan history (swap for a real DB in production) -----------
 _history: List[dict] = []
 _id_counter = count(1)
+
+
+def _record(result: dict):
+    _history.append({
+        "id": next(_id_counter), "text": result["text"], "channel": result["channel"],
+        "is_scam": result["is_scam"], "risk_level": result["risk_level"],
+        "scam_probability": result["scam_probability"],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+    if len(_history) > 500:
+        del _history[0]
 
 
 @app.on_event("startup")
@@ -68,20 +82,7 @@ def predict_scam(payload: PredictRequest):
         raise HTTPException(status_code=503, detail="Model is not loaded yet.")
 
     result = model.predict(payload.text, payload.channel)
-
-    _history.append({
-        "id": next(_id_counter),
-        "text": result["text"],
-        "channel": result["channel"],
-        "is_scam": result["is_scam"],
-        "risk_level": result["risk_level"],
-        "scam_probability": result["scam_probability"],
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    })
-    # Cap history size for the demo
-    if len(_history) > 500:
-        del _history[0]
-
+    _record(result)
     return result
 
 
@@ -111,3 +112,14 @@ def get_stats():
 def clear_history():
     _history.clear()
     return {"message": "History cleared."}
+
+
+class UrlRequest(BaseModel):
+    url: str = Field(..., min_length=3, max_length=2000)
+
+
+@app.post("/api/scan-url", tags=["Detection"])
+def scan_url(payload: UrlRequest):
+    result = analyze_url(payload.url)
+    _record(result)
+    return result
