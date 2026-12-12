@@ -19,6 +19,7 @@ function Highlighted({ text }) {
 }
 
 export default function ResultCard({ result }) {
+  const [copied, setCopied] = React.useState(false);
   if (!result) return null;
 
   const verdict = result.is_scam ? "SCAM DETECTED" : "LIKELY LEGITIMATE";
@@ -44,12 +45,16 @@ export default function ResultCard({ result }) {
       </div>
 
       <p className="result-explanation">{result.explanation}</p>
+      <button className="btn-ghost btn-small" onClick={() => {
+        navigator.clipboard.writeText(`${verdict} (${Math.round(result.scam_probability * 100)}% scam probability, ${result.risk_level} risk). ${result.explanation}`);
+        setCopied(true); setTimeout(() => setCopied(false), 1500);
+      }}>{copied ? "✓ Copied" : "Copy report"}</button>
 
       {activeFlags.length > 0 && (
         <div className="flag-chips">
           {activeFlags.map(([key]) => (
             <span key={key} className="flag-chip">
-              {FLAG_LABELS[key] || key}
+              {FLAG_LABELS[key] || key.replace(/_/g, " ")}
             </span>
           ))}
         </div>

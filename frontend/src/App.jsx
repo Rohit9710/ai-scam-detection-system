@@ -2,10 +2,11 @@ import React, { useEffect, useState, useCallback } from "react";
 import ScanForm from "./components/ScanForm.jsx";
 import ResultCard from "./components/ResultCard.jsx";
 import StatsPanel from "./components/StatsPanel.jsx";
-import { checkHealth, predictScam, fetchStats, clearHistory } from "./api.js";
+import Quiz from "./components/Quiz.jsx";
+import { checkHealth, predictScam, scanUrl, fetchStats, clearHistory } from "./api.js";
 
 const STEPS = [
-  { icon: "📥", title: "Paste", text: "Drop in any email, SMS or UPI message." },
+  { icon: "📥", title: "Paste", text: "Paste text or a link, or upload a screenshot." },
   { icon: "🧠", title: "Analyze", text: "NLP + ML scan for scam patterns in milliseconds." },
   { icon: "🛡️", title: "Decide", text: "Get a risk score and the exact red flags." },
 ];
@@ -25,6 +26,7 @@ export default function App() {
   const [error, setError] = useState(null);
   const [stats, setStats] = useState(null);
   const [tip, setTip] = useState(0);
+  const [view, setView] = useState("scan");
 
   const loadStats = useCallback(async () => {
     try { setStats(await fetchStats()); } catch (e) { console.error(e); }
@@ -40,7 +42,7 @@ export default function App() {
   async function handleScan(text, channel) {
     setIsScanning(true); setError(null); setResult(null);
     try {
-      const [data] = await Promise.all([predictScam(text, channel), sleep(1100)]);
+      const [data] = await Promise.all([channel === "link" ? scanUrl(text) : predictScam(text, channel), sleep(1100)]);
       setResult(data); loadStats();
     } catch (err) {
       setError(err.message || "Could not reach the server. It may be waking up — try again in a few seconds.");
@@ -62,7 +64,7 @@ export default function App() {
 
       <section className="hero">
         <h2>Spot the scam <span className="grad">before it spots you.</span></h2>
-        <p>AI that detects phishing emails, fake SMS and UPI fraud in real time.</p>
+        <p>Scan emails, SMS, UPI requests, links and screenshots in real time.</p>
         <div className="steps">
           {STEPS.map((s) => (
             <div className="step" key={s.title}><span className="step-icon">{s.icon}</span><b>{s.title}</b><small>{s.text}</small></div>
@@ -70,6 +72,11 @@ export default function App() {
         </div>
       </section>
 
+      <div className="nav-tabs">
+        <button className={view === "scan" ? "active" : ""} onClick={() => setView("scan")}>🛡️ Scanner</button>
+        <button className={view === "quiz" ? "active" : ""} onClick={() => setView("quiz")}>🎯 Spot-the-Scam Quiz</button>
+      </div>
+      {view === "quiz" ? <Quiz /> : (
       <main className="app-main">
         <section className="panel">
           <h3 className="section-title">Threat scanner</h3>
@@ -78,7 +85,7 @@ export default function App() {
           {result && <ResultCard result={result} />}
         </section>
         <section className="panel"><StatsPanel stats={stats} onClear={handleClear} /></section>
-      </main>
+      </main>)}
 
       <div className="tip-bar" key={tip}>💡 <span>{TIPS[tip]}</span></div>
       <footer className="app-footer">Python · Scikit-learn · FastAPI · React — educational scam-detection demo</footer>
