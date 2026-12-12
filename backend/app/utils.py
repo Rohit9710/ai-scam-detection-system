@@ -17,6 +17,25 @@ import re
 import string
 
 URL_REGEX = re.compile(r"(https?://\S+|www\.\S+|bit\.ly/\S+)", re.IGNORECASE)
+
+_SHORT = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "cutt.ly", "rb.gy")
+_BADTLD = (".xyz", ".top", ".tk", ".ml", ".click", ".work", ".zip", ".gq", ".cf")
+_TRUSTED = ("amazon.in", "amazon.com", "google.com", "sbi.co.in", "hdfcbank.com", "icicibank.com", "axisbank.com",
+            "flipkart.com", "swiggy.com", "zomato.com", "irctc.co.in", "phonepe.com", "paytm.com", "microsoft.com",
+            "github.com", "linkedin.com", "jio.com", "airtel.in", "uber.com", "myntra.com", "bigbasket.com")
+
+
+def _url_token(m):
+    """Replace a URL by tokens describing its traits, so the model can tell safe links from fake ones."""
+    u = m.group(0).lower()
+    host = re.sub(r"^https?://|^www\.", "", u).split("/")[0]
+    t = ["__url__", "__https__" if u.startswith("https") else "__http__"]
+    if host in _SHORT: t.append("__shortlink__")
+    if host.endswith(_BADTLD): t.append("__badtld__")
+    if any(host == d or host.endswith("." + d) for d in _TRUSTED): t.append("__trusteddomain__")
+    if "-" in host or re.search(r"[a-z]\d[a-z]", host): t.append("__oddhost__")
+    return " " + " ".join(t) + " "
+
 MONEY_REGEX = re.compile(r"(rs\.?\s?\d+|₹\s?\d+|\$\d+)", re.IGNORECASE)
 
 URGENCY_WORDS = [
@@ -39,7 +58,7 @@ REWARD_WORDS = [
 def clean_text(text: str) -> str:
     """Lowercase, strip URLs to a placeholder token, remove extra whitespace."""
     text = text.lower()
-    text = URL_REGEX.sub(" __url__ ", text)
+    text = URL_REGEX.sub(_url_token, text)
     text = MONEY_REGEX.sub(" __money__ ", text)
     text = text.translate(str.maketrans("", "", string.punctuation.replace("_", "")))
     text = re.sub(r"\s+", " ", text).strip()

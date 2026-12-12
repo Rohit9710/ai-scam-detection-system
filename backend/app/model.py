@@ -9,56 +9,44 @@ import json
 import os
 
 import joblib
-import numpy as np
-from scipy.sparse import hstack
 
-from .utils import extract_handcrafted_features, handcrafted_vector
+from .utils import extract_handcrafted_features
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARTIFACT_DIR = os.path.join(BASE_DIR, "model_artifacts")
 
-_vectorizer = None
-_scaler = None
-_classifier = None
+_pipeline = None
 _model_name = None
+_metrics = {}
 
 
 def load_model():
-    """Load model artifacts into memory. Called once at API startup."""
-    global _vectorizer, _scaler, _classifier, _model_name
-
-    vec_path = os.path.join(ARTIFACT_DIR, "tfidf_vectorizer.joblib")
-    scaler_path = os.path.join(ARTIFACT_DIR, "scaler.joblib")
-    clf_path = os.path.join(ARTIFACT_DIR, "scam_classifier.joblib")
-    metrics_path = os.path.join(ARTIFACT_DIR, "metrics.json")
-
-    if not (os.path.exists(vec_path) and os.path.exists(clf_path)):
+    """Load the trained pipeline (TF-IDF + classifier) and its metrics. Called once at startup."""
+    global _pipeline, _model_name, _metrics
+    path = os.path.join(ARTIFACT_DIR, "pipeline.joblib")
+    if not os.path.exists(path):
         raise FileNotFoundError(
-            "Model artifacts not found. From the backend/ directory run:\n"
-            "  python data/generate_dataset.py\n"
-            "  python train_model.py\n"
-            "before starting the API."
+            "Model not found. From backend/ run:\n  python data/build_dataset.py\n  python train_model.py"
         )
-
-    _vectorizer = joblib.load(vec_path)
-    _scaler = joblib.load(scaler_path)
-    _classifier = joblib.load(clf_path)
-
-    if os.path.exists(metrics_path):
-        with open(metrics_path) as f:
-            _model_name = json.load(f).get("best_model", "unknown")
-    else:
-        _model_name = type(_classifier).__name__
-
+    _pipeline = joblib.load(path)
+    mpath = os.path.join(ARTIFACT_DIR, "metrics.json")
+    if os.path.exists(mpath):
+        with open(mpath) as f:
+            _metrics = json.load(f)
+    _model_name = _metrics.get("best_model", "unknown")
     return _model_name
 
 
 def is_loaded() -> bool:
-    return _classifier is not None
+    return _pipeline is not None
 
 
 def get_model_name():
     return _model_name
+
+
+def get_metrics() -> dict:
+    return _metrics
 
 
 def _risk_level(prob: float) -> str:
@@ -101,19 +89,11 @@ def predict(text: str, channel: str = "email") -> dict:
     if not is_loaded():
         raise RuntimeError("Model not loaded. Call load_model() first.")
 
-    tfidf_vec = _vectorizer.transform([text])
-    hc_vec = np.array([handcrafted_vector(text)])
-    hc_vec_scaled = _scaler.transform(hc_vec)
-    combined = hstack([tfidf_vec, hc_vec_scaled])
-
-    proba = _classifier.predict_proba(combined)[0]
-    # class order follows classifier.classes_, typically [0, 1]
-    classes = list(_classifier.classes_)
-    scam_idx = classes.index(1)
-    legit_idx = classes.index(0)
-
-    scam_prob = float(proba[scam_idx])
-    legit_prob = float(proba[legit_idx])
+    proba = _pipeline.predict_proba([text])[0]
+    scam_prob = float(proba[list(_pipeline.classes_).index(1)])
+    # Keep displayed values away from a misleading exact 0% / 100%.
+    scam_prob = min(0.99, max(0.01, scam_prob))
+    legit_prob = 1.0 - scam_prob
 
     flags = extract_handcrafted_features(text)
     risk = _risk_level(scam_prob)

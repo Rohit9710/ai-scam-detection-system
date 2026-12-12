@@ -123,3 +123,9 @@ def scan_url(payload: UrlRequest):
     result = analyze_url(payload.url)
     _record(result)
     return result
+
+
+@app.get("/api/metrics", tags=["Health"])
+def metrics():
+    """Real evaluation numbers measured on the held-out test split (see train_model.py)."""
+    return model.get_metrics()

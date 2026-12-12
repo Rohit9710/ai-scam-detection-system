@@ -3,7 +3,7 @@ import ScanForm from "./components/ScanForm.jsx";
 import ResultCard from "./components/ResultCard.jsx";
 import StatsPanel from "./components/StatsPanel.jsx";
 import Quiz from "./components/Quiz.jsx";
-import { checkHealth, predictScam, scanUrl, fetchStats, clearHistory } from "./api.js";
+import { checkHealth, predictScam, scanUrl, fetchMetrics, fetchStats, clearHistory } from "./api.js";
 
 const STEPS = [
   { icon: "📥", title: "Paste", text: "Paste text or a link, or upload a screenshot." },
@@ -27,6 +27,7 @@ export default function App() {
   const [stats, setStats] = useState(null);
   const [tip, setTip] = useState(0);
   const [view, setView] = useState("scan");
+  const [metrics, setMetrics] = useState(null);
 
   const loadStats = useCallback(async () => {
     try { setStats(await fetchStats()); } catch (e) { console.error(e); }
@@ -34,6 +35,7 @@ export default function App() {
 
   useEffect(() => {
     checkHealth().then((h) => { setApiOnline(true); setModelName(h.model_name); }).catch(() => setApiOnline(false));
+    fetchMetrics().then(setMetrics).catch(() => {});
     loadStats();
     const t = setInterval(() => setTip((n) => (n + 1) % TIPS.length), 4000);
     return () => clearInterval(t);
@@ -65,6 +67,11 @@ export default function App() {
       <section className="hero">
         <h2>Spot the scam <span className="grad">before it spots you.</span></h2>
         <p>Scan emails, SMS, UPI requests, links and screenshots in real time.</p>
+        {metrics?.overall && (
+          <div className="metric-chip" title="Measured on a held-out test set">
+            📊 {Math.round(metrics.overall.accuracy * 100)}% accuracy · F1 {metrics.overall.f1_score.toFixed(2)} · {metrics.total_samples.toLocaleString()} training samples
+          </div>
+        )}
         <div className="steps">
           {STEPS.map((s) => (
             <div className="step" key={s.title}><span className="step-icon">{s.icon}</span><b>{s.title}</b><small>{s.text}</small></div>

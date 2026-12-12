@@ -1,118 +1,66 @@
 """
-train_model.py
----------------
-Trains the scam-detection model:
-    TF-IDF (word n-grams) + handcrafted red-flag features -> Logistic Regression
-      (a RandomForest variant is also trained and the better one on the
-      held-out test set is kept)
+train_model.py - trains the scam classifier and writes model_artifacts/pipeline.joblib + metrics.json
 
-Run from the backend/ directory:
-    python train_model.py
-
-Produces (in model_artifacts/):
-    tfidf_vectorizer.joblib
-    scaler.joblib
-    scam_classifier.joblib
-    metrics.json
+Model: TF-IDF (word 1-2 grams + character 2-5 grams) -> Logistic Regression or calibrated Linear SVM.
+The better one (by 3-fold cross-validated F1 on the training split) is refit and scored ONCE on a
+held-out 20% test split. Run from backend/:  python train_model.py
 """
-
-import json
-import os
-import sys
-
-import joblib
-import numpy as np
-import pandas as pd
-from sklearn.ensemble import RandomForestClassifier
+import json, os, warnings
+import joblib, pandas as pd
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (accuracy_score, classification_report,
-                              f1_score, precision_score, recall_score)
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
+from sklearn.model_selection import cross_val_score, train_test_split
+from sklearn.pipeline import FeatureUnion, Pipeline
+from sklearn.svm import LinearSVC
+from app.utils import clean_text
 
-sys.path.append(os.path.join(os.path.dirname(__file__), "app"))
-from app.utils import clean_text, handcrafted_vector  # noqa: E402
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_PATH = os.path.join(BASE_DIR, "data", "dataset.csv")
-ARTIFACT_DIR = os.path.join(BASE_DIR, "model_artifacts")
-os.makedirs(ARTIFACT_DIR, exist_ok=True)
+warnings.filterwarnings("ignore")
+BASE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(BASE, "model_artifacts"); os.makedirs(OUT, exist_ok=True)
 
 
-def main():
-    if not os.path.exists(DATA_PATH):
-        raise FileNotFoundError(
-            f"{DATA_PATH} not found. Run `python data/generate_dataset.py` "
-            "from the backend/ directory first (or supply your own dataset.csv)."
-        )
-
-    df = pd.read_csv(DATA_PATH)
-    df["clean_text"] = df["text"].apply(clean_text)
-
-    X_train_text, X_test_text, y_train, y_test = train_test_split(
-        df["text"], df["label"], test_size=0.2, random_state=42, stratify=df["label"]
-    )
-
-    # --- TF-IDF features -----------------------------------------------
-    vectorizer = TfidfVectorizer(
-        preprocessor=clean_text,
-        ngram_range=(1, 2),
-        max_features=3000,
-        min_df=1,
-    )
-    X_train_tfidf = vectorizer.fit_transform(X_train_text)
-    X_test_tfidf = vectorizer.transform(X_test_text)
-
-    # --- Handcrafted features -------------------------------------------
-    X_train_hc = np.array([handcrafted_vector(t) for t in X_train_text])
-    X_test_hc = np.array([handcrafted_vector(t) for t in X_test_text])
-
-    scaler = StandardScaler()
-    X_train_hc_scaled = scaler.fit_transform(X_train_hc)
-    X_test_hc_scaled = scaler.transform(X_test_hc)
-
-    # --- Combine ---------------------------------------------------------
-    from scipy.sparse import hstack
-    X_train = hstack([X_train_tfidf, X_train_hc_scaled])
-    X_test = hstack([X_test_tfidf, X_test_hc_scaled])
-
-    candidates = {
-        "logistic_regression": LogisticRegression(max_iter=1000, class_weight="balanced"),
-        "random_forest": RandomForestClassifier(
-            n_estimators=200, max_depth=12, random_state=42, class_weight="balanced"
-        ),
-    }
-
-    best_name, best_model, best_f1 = None, None, -1
-    metrics_report = {}
-
-    for name, model in candidates.items():
-        model.fit(X_train, y_train)
-        preds = model.predict(X_test)
-        f1 = f1_score(y_test, preds)
-        metrics_report[name] = {
-            "accuracy": accuracy_score(y_test, preds),
-            "precision": precision_score(y_test, preds, zero_division=0),
-            "recall": recall_score(y_test, preds, zero_division=0),
-            "f1_score": f1,
-        }
-        print(f"\n=== {name} ===")
-        print(classification_report(y_test, preds, target_names=["legit", "scam"]))
-        if f1 > best_f1:
-            best_f1, best_name, best_model = f1, name, model
-
-    print(f"\nBest model: {best_name} (F1={best_f1:.3f})")
-
-    joblib.dump(vectorizer, os.path.join(ARTIFACT_DIR, "tfidf_vectorizer.joblib"))
-    joblib.dump(scaler, os.path.join(ARTIFACT_DIR, "scaler.joblib"))
-    joblib.dump(best_model, os.path.join(ARTIFACT_DIR, "scam_classifier.joblib"))
-
-    with open(os.path.join(ARTIFACT_DIR, "metrics.json"), "w") as f:
-        json.dump({"best_model": best_name, "results": metrics_report}, f, indent=2)
-
-    print(f"\nSaved model artifacts to {ARTIFACT_DIR}/")
+def make(clf):
+    feats = FeatureUnion([
+        ("word", TfidfVectorizer(preprocessor=clean_text, ngram_range=(1, 2), min_df=2, max_features=60000, sublinear_tf=True)),
+        ("char", TfidfVectorizer(preprocessor=clean_text, analyzer="char_wb", ngram_range=(2, 5), min_df=3, max_features=60000, sublinear_tf=True)),
+    ])
+    return Pipeline([("features", feats), ("clf", clf)])
 
 
-if __name__ == "__main__":
-    main()
+def scores(y, p):
+    return {"accuracy": round(accuracy_score(y, p), 4), "precision": round(precision_score(y, p), 4),
+            "recall": round(recall_score(y, p), 4), "f1_score": round(f1_score(y, p), 4)}
+
+
+df = pd.read_csv(os.path.join(BASE, "data", "dataset.csv")).dropna(subset=["text"])
+strata = df.label.astype(str) + df.source
+Xtr, Xte, ytr, yte, _, ste = train_test_split(df.text, df.label, df.source, test_size=0.2, stratify=strata, random_state=42)
+
+candidates = {
+    "logistic_regression": LogisticRegression(C=4, max_iter=2000, class_weight="balanced"),
+    "calibrated_linear_svm": CalibratedClassifierCV(LinearSVC(C=0.5, class_weight="balanced"), cv=3),
+}
+cv = {}
+for name, clf in candidates.items():
+    cv[name] = float(cross_val_score(make(clf), Xtr, ytr, cv=3, scoring="f1", n_jobs=-1).mean())
+    print(f"{name}: CV F1 = {cv[name]:.4f}")
+best = max(cv, key=cv.get)
+model = make(candidates[best]).fit(Xtr, ytr)
+pred = model.predict(Xte)
+
+tn, fp, fn, tp = confusion_matrix(yte, pred).ravel()
+per_source = {s: scores(yte[ste == s], pred[(ste == s).values]) for s in ste.unique()}
+real = ste.str.startswith("real").values
+metrics = {
+    "best_model": best, "cv_f1": {k: round(v, 4) for k, v in cv.items()},
+    "total_samples": int(len(df)), "train_samples": int(len(Xtr)), "test_samples": int(len(Xte)),
+    "samples_by_source": df.source.value_counts().to_dict(),
+    "overall": scores(yte, pred), "real_data_only": scores(yte[real], pred[real]),
+    "per_source": per_source,
+    "confusion_matrix": {"true_negative": int(tn), "false_positive": int(fp), "false_negative": int(fn), "true_positive": int(tp)},
+}
+joblib.dump(model, os.path.join(OUT, "pipeline.joblib"), compress=3)
+json.dump(metrics, open(os.path.join(OUT, "metrics.json"), "w"), indent=2)
+print(json.dumps(metrics, indent=2))

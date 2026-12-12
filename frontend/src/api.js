@@ -47,3 +47,8 @@ export async function scanUrl(url) {
   });
   return handle(res);
 }
+
+export async function fetchMetrics() {
+  const res = await fetch(`${API_URL}/api/metrics`);
+  return handle(res);
+}

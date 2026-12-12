@@ -144,3 +144,17 @@ curl -X POST http://localhost:8000/api/predict \
 - Add authentication (API keys / JWT) before deploying the API publicly.
 - Consider adding a browser extension or SMS-forwarding integration as a
   stretch goal to make the "real-time" framing more literal.
+
+
+## 7. Model & measured results (v3)
+
+- **Data (13,900+ samples):** SMS Spam Collection (5,169 real SMS) + Enron spam/ham emails (6,839 real emails) +
+  ~1,900 synthetic UPI / Indian bank-alert messages (public UPI fraud data does not exist).
+  Build it with `python data/build_dataset.py`.
+- **Model:** TF-IDF (word 1-2 grams + character 2-5 grams, with URL-trait tokens: https, shortener, odd host,
+  trusted domain) -> calibrated Linear SVM (chosen over Logistic Regression by cross-validated F1).
+- **Held-out test (20%, never seen in training):** ~98.5% accuracy, ~0.98 F1; real-data-only ~98.2% / ~0.97.
+  Exact numbers are in `backend/model_artifacts/metrics.json` and served at `GET /api/metrics`.
+- **Retrain:** `python data/build_dataset.py && python train_model.py` (run from `backend/`).
+- **Limits:** Enron emails are older, easier text than modern phishing; UPI results come from templates.
+  Validate on fresh real messages before claiming production-grade accuracy.
